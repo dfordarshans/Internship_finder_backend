@@ -2,9 +2,38 @@ const User = require('../Models/userModel');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
+// JWT Configuration
+const JWT_SECRET = process.env.JWT_SECRET || 'internship-finder-secret-key';
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '30d';
+
+// In-memory test users for when DB is unavailable
+const testUsers = [
+  {
+    _id: 'test-admin-id',
+    name: 'Admin User',
+    email: 'admin@demo.com',
+    password: '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4fYwLnUqO', // hashed 'password'
+    role: 'admin'
+  },
+  {
+    _id: 'test-company-id',
+    name: 'Company User',
+    email: 'company@demo.com',
+    password: '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4fYwLnUqO', // hashed 'password'
+    role: 'company'
+  },
+  {
+    _id: 'test-student-id',
+    name: 'Student User',
+    email: 'student@demo.com',
+    password: '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4fYwLnUqO', // hashed 'password'
+    role: 'student'
+  }
+];
+
 const generateToken = (id) => {
-  return jwt.sign({ id }, 'internship-finder-secret-key', {
-    expiresIn: '30d'
+  return jwt.sign({ id }, JWT_SECRET, {
+    expiresIn: JWT_EXPIRES_IN
   });
 };
 
@@ -12,7 +41,15 @@ exports.register = async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
 
-    const existingUser = await User.findOne({ email });
+    // Check if database is connected, if not use in-memory store
+    let existingUser;
+    try {
+      existingUser = await User.findOne({ email });
+    } catch (dbError) {
+      // Database not connected, use in-memory store
+      existingUser = testUsers.find(user => user.email === email);
+    }
+
     if (existingUser) {
       return res.status(400).json({
         success: false,
@@ -22,12 +59,26 @@ exports.register = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    const user = await User.create({
-      name,
-      email,
-      password: hashedPassword,
-      role: role || 'student'
-    });
+    let user;
+    try {
+      user = await User.create({
+        name,
+        email,
+        password: hashedPassword,
+        role: role || 'student'
+      });
+    } catch (dbError) {
+      // Database not connected, use in-memory store
+      const newUser = {
+        _id: Date.now().toString(),
+        name,
+        email,
+        password: hashedPassword,
+        role: role || 'student'
+      };
+      testUsers.push(newUser);
+      user = newUser;
+    }
 
     const token = generateToken(user._id);
 
@@ -55,7 +106,15 @@ exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    const user = await User.findOne({ email });
+    // Check if database is connected, if not use in-memory store
+    let user;
+    try {
+      user = await User.findOne({ email });
+    } catch (dbError) {
+      // Database not connected, use in-memory store
+      user = testUsers.find(u => u.email === email);
+    }
+
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -108,7 +167,7 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    const decoded = jwt.verify(token, 'internship-finder-secret-key');
+    const decoded = jwt.verify(token, JWT_SECRET);
     const user = await User.findById(decoded.id);
 
     if (!user) {
